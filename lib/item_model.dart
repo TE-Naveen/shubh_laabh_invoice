@@ -1,3 +1,4 @@
+
 class InvoiceItem {
   String description;
   String hsn;
@@ -13,13 +14,20 @@ class InvoiceItem {
     this.rateInclusive,
   });
 
+  // User enters rate including 18% GST
   double get rateExclusive {
-    if (rateInclusive == null) return 0.0;
-    return rateInclusive! / 1.18;
+    return (rateInclusive ?? 0.0) / 1.18;
   }
 
-  double get totalAmount {
+  // Taxable amount excluding GST
+  double get taxableAmount {
     if (qty == null || rateInclusive == null) return 0.0;
     return rateExclusive * qty!;
+  }
+
+  // Total item amount including GST
+  double get totalAmount {
+    if (qty == null || rateInclusive == null) return 0.0;
+    return rateInclusive! * qty!;
   }
 }

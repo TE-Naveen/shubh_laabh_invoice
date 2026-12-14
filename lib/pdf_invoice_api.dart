@@ -4,6 +4,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:intl/intl.dart';
+import 'package:flutter/foundation.dart';
 import 'item_model.dart';
 import 'package:number_to_words_english/number_to_words_english.dart';
 
@@ -27,6 +28,13 @@ class PdfInvoiceApi {
     required String lorryName,
     required String otherReferences,
     required String creditDays,
+    required String upiId,
+    String buyerName = '',
+    String buyerAddress = '',
+    String buyerState = '',
+    String buyerStateCode = '',
+    String buyerPhone = '',
+    String placeOfSupply = '',
   }) async {
     final pdf = pw.Document();
 
@@ -39,24 +47,39 @@ class PdfInvoiceApi {
     );
 
     // Load QR Image from assets
-    pw.MemoryImage? qrImage;
-    try {
-      final ByteData imageData = await rootBundle.load('QR.jpg');
-      qrImage = pw.MemoryImage(imageData.buffer.asUint8List());
-    } catch (e) {
+   // pw.MemoryImage? qrImage;
+   // try {
+    //  final ByteData imageData = await rootBundle.load('QR.jpg');
+     // qrImage = pw.MemoryImage(imageData.buffer.asUint8List());
+    //} catch (e) {
       // Asset missing fallback
-    }
+    //}
+    // Load QR Image from assets
 
     double totalQty = items.fold(0.0, (sum, item) => sum + (item.qty ?? 0.0));
     String sysDate = DateFormat('dd-MMM-yy').format(invoiceDate);
 
     // Dynamic Invoice Number Generation
     String invoiceNumber = _generateInvoiceNumber(invoiceSequence, invoiceDate);
+    // Generate dynamic UPI payment QR
+final String upiQrData = Uri(
+  scheme: 'upi',
+  host: 'pay',
+  queryParameters: {
+    'pa': upiId,
+    'pn': 'NMK Traders',
+    'am': grandTotal.toStringAsFixed(2),
+    'cu': 'INR',
+    'tn': 'Invoice $invoiceNumber',
+  },
+).toString();
 
     final Map<String, double> hsnTaxableMap = {};
     for (var item in items) {
       final hsnKey = item.hsn.isNotEmpty ? item.hsn : 'N/A';
-      hsnTaxableMap[hsnKey] = (hsnTaxableMap[hsnKey] ?? 0.0) + item.totalAmount;
+     // hsnTaxableMap[hsnKey] = (hsnTaxableMap[hsnKey] ?? 0.0) + item.totalAmount;
+     hsnTaxableMap[hsnKey] =
+    (hsnTaxableMap[hsnKey] ?? 0.0) + item.taxableAmount;
     }
 
     int amountInt = grandTotal.toInt();
@@ -100,7 +123,7 @@ class PdfInvoiceApi {
                           crossAxisAlignment: pw.CrossAxisAlignment.center,
                           children: [
                             pw.Text(
-                              "SHUBH LAABH PLASTIC INDUSTRIES",
+                              "NMK Traders",
                               style: pw.TextStyle(
                                 fontSize: 11,
                                 fontWeight: pw.FontWeight.bold,
@@ -108,19 +131,19 @@ class PdfInvoiceApi {
                               ),
                             ),
                             pw.Text(
-                              "30/4C1, CHINTHAMANI MAIN ROAD, RAAJMAAN NAGAR, MADURAI - 625001",
+                              "2/159/2, Pirappanvalasai, Nochiyurani,Ramanathapuram -623516.",
                               style: const pw.TextStyle(fontSize: 6.5),
                             ),
                             pw.Text(
-                              "MSME No : UDYAM-TN-12-0074754 | GSTIN/UIN: 33AEYFS2200Q1ZI",
+                              "GSTIN/UIN: 33GABPM2127R1ZG",
                               style: const pw.TextStyle(fontSize: 6.5),
                             ),
                             pw.Text(
-                              "State Name : Tamil Nadu, Code : 33 | Contact : 0452-2911043, +91-9385361125",
+                              "State Name : Tamil Nadu, Code : 33 | Contact : +91 81244 60427",
                               style: const pw.TextStyle(fontSize: 6.5),
                             ),
                             pw.Text(
-                              "E-Mail : shublaabhplastic@gmail.com",
+                              "E-Mail : mahakalidossm@gmail.com",
                               style: const pw.TextStyle(fontSize: 6.5),
                             ),
                           ],
@@ -195,52 +218,62 @@ class PdfInvoiceApi {
                 ),
 
                 // 3. CONSIGNEE & BUYER SECTION
-                pw.Table(
-                  border: pw.TableBorder.all(width: 0.5),
-                  children: [
-                    pw.TableRow(
-                      children: [
-                        _buildPartyBox(
-                          "Consignee (Ship to)",
-                          "Maha Kalidoss-Ramanathapuram",
-                          "2/175, North Street, Nochiyurani, Ramanathapuram -623516\nState Name : Tamil Nadu, Code : 33",
-                        ),
-                        _buildPartyBox(
-                          "Buyer (Bill to)",
-                          "Maha Kalidoss-Ramanathapuram",
-                          "2/175, North Street, Nochiyurani, Ramanathapuram -623516\nState Name : Tamil Nadu, Code : 33\nPh. No : 8124460427\nPlace of Supply : Tamil Nadu",
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+pw.Table(
+  border: pw.TableBorder.all(width: 0.5),
+  children: [
+    pw.TableRow(
+      children: [
+        // Existing fixed Consignee details
+        _buildPartyBox(
+          "Consignee (Ship to)",
+          "Maha Kalidoss-Ramanathapuram",
+          "2/175, North Street, Nochiyurani, Ramanathapuram -623516\n"
+          "State Name : Tamil Nadu, Code : 33",
+        ),
+
+        // Dynamic Buyer details
+        _buildPartyBox(
+          "Buyer (Bill to)",
+          buyerName,
+          "$buyerAddress\n"
+          "State Name : $buyerState, Code : $buyerStateCode\n"
+          "Ph. No : $buyerPhone\n"
+          "Place of Supply : $placeOfSupply",
+        ),
+      ],
+    ),
+  ],
+),
 
                 // 4. MAIN ITEMS TABLE
                 pw.Expanded(
                   child: pw.Table(
                     border: pw.TableBorder.all(width: 0.5),
                     columnWidths: const {
+                    //  0: pw.FixedColumnWidth(20),
+                    //  1: pw.FixedColumnWidth(35),
+                    //  2: pw.FlexColumnWidth(3),
                       0: pw.FixedColumnWidth(20),
-                      1: pw.FixedColumnWidth(35),
-                      2: pw.FlexColumnWidth(3),
-                      3: pw.FixedColumnWidth(40),
-                      4: pw.FixedColumnWidth(45),
+                      1: pw.FlexColumnWidth(3),
+                      2: pw.FixedColumnWidth(40),
+                      3: pw.FixedColumnWidth(45),
+                      4: pw.FixedColumnWidth(40),
                       5: pw.FixedColumnWidth(40),
-                      6: pw.FixedColumnWidth(40),
+                      6: pw.FixedColumnWidth(25),
                       7: pw.FixedColumnWidth(25),
-                      8: pw.FixedColumnWidth(25),
-                      9: pw.FixedColumnWidth(50),
+                      8: pw.FixedColumnWidth(50),
                     },
                     children: [
                       pw.TableRow(
                         decoration: const pw.BoxDecoration(color: PdfColors.grey200),
                         children: [
                           _buildTableCell("Sl", isHeader: true, align: pw.Alignment.center),
-                          _buildTableCell("Wgt-kg\nper pipe", isHeader: true, align: pw.Alignment.center),
+                         // _buildTableCell("Wgt-kg\nper pipe", isHeader: true, align: pw.Alignment.center),
                           _buildTableCell("Description of Goods", isHeader: true, align: pw.Alignment.center),
                           _buildTableCell("HSN/SAC", isHeader: true, align: pw.Alignment.center),
                           _buildTableCell("Quantity", isHeader: true, align: pw.Alignment.center),
                           _buildTableCell("Rate\n(Incl. Tax)", isHeader: true, align: pw.Alignment.center),
+                         // _buildTableCell("Rate\n(Excl. Tax)", isHeader: true, align: pw.Alignment.center),
                           _buildTableCell("Rate", isHeader: true, align: pw.Alignment.center),
                           _buildTableCell("per", isHeader: true, align: pw.Alignment.center),
                           _buildTableCell("Disc. %", isHeader: true, align: pw.Alignment.center),
@@ -253,10 +286,10 @@ class PdfInvoiceApi {
                         return pw.TableRow(
                           children: [
                             _buildTableCell('${index + 1}', align: pw.Alignment.center),
-                            _buildTableCell(
-                              item.weight != null ? item.weight!.toStringAsFixed(3) : "",
-                              align: pw.Alignment.centerRight,
-                            ),
+                          //  _buildTableCell(
+                          //    item.weight != null ? item.weight!.toStringAsFixed(3) : "",
+                          //    align: pw.Alignment.centerRight,
+                          //  ),
                             _buildTableCell(item.description, isBold: true),
                             _buildTableCell(item.hsn, align: pw.Alignment.center),
                             _buildTableCell(
@@ -264,23 +297,28 @@ class PdfInvoiceApi {
                               align: pw.Alignment.centerRight,
                               isBold: true,
                             ),
+                          // Rate including GST
                             _buildTableCell(
-                              item.rateInclusive != null ? item.rateInclusive!.toStringAsFixed(2) : "",
+                              item.rateInclusive?.toStringAsFixed(2) ?? "",
                               align: pw.Alignment.centerRight,
                             ),
+
+                            // Rate excluding GST
                             _buildTableCell(
-                              item.rateInclusive != null ? item.rateExclusive.toStringAsFixed(2) : "",
+                              item.rateInclusive != null
+                                  ? item.rateExclusive.toStringAsFixed(2)
+                                  : "",
                               align: pw.Alignment.centerRight,
                             ),
                             _buildTableCell("NOS", align: pw.Alignment.center),
                             _buildTableCell("", align: pw.Alignment.center),
                             _buildTableCell(
-                              (item.qty != null && item.rateInclusive != null)
-                                  ? item.totalAmount.toStringAsFixed(2)
-                                  : "",
-                              align: pw.Alignment.centerRight,
-                              isBold: true,
-                            ),
+                            (item.qty != null && item.rateInclusive != null)
+                                ? (item.qty! * item.rateInclusive!).toStringAsFixed(2)
+                                : "",
+                             align: pw.Alignment.centerRight,
+                             isBold: true,
+                          ),
                           ],
                         );
                       }),
@@ -327,110 +365,62 @@ class PdfInvoiceApi {
                       ),
                       pw.Column(
                         crossAxisAlignment: pw.CrossAxisAlignment.end,
-                        children: [
-                          pw.Text("E. & O.E", style: const pw.TextStyle(fontSize: 5.5)),
-                          pw.Text("Previous Balance : Rs. 0.00", style: const pw.TextStyle(fontSize: 6.5)),
-                          pw.Text("Current Balance  : Rs. 0.00", style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold)),
-                        ],
+                       // children: [
+                       //   pw.Text("E. & O.E", style: const pw.TextStyle(fontSize: 5.5)),
+                       //   pw.Text("Previous Balance : Rs. 0.00", style: const pw.TextStyle(fontSize: 6.5)),
+                       //   pw.Text("Current Balance  : Rs. 0.00", style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold)),
+                       // ],
                       ),
                     ],
                   ),
                 ),
 
                 // 6. BOTTOM TAX BREAKDOWN TABLE WITH QR CODE IMAGE
-                pw.Row(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Container(
-                      width: 65,
-                      height: 65,
-                      padding: const pw.EdgeInsets.all(3),
-                      decoration: pw.BoxDecoration(
-                        border: pw.Border.all(width: 0.5),
-                      ),
-                      child: pw.Column(
-                        mainAxisAlignment: pw.MainAxisAlignment.center,
-                        children: [
-                          pw.Text("Scan to Pay", style: pw.TextStyle(fontSize: 5, fontWeight: pw.FontWeight.bold)),
-                          pw.SizedBox(height: 2),
-                          qrImage != null
-                              ? pw.Image(
-                                  qrImage,
-                                  height: 45,
-                                  width: 45,
-                                  fit: pw.BoxFit.contain,
-                                )
-                              : pw.Container(
-                                  height: 45,
-                                  width: 45,
-                                  decoration: pw.BoxDecoration(
-                                    border: pw.Border.all(color: PdfColors.grey400),
-                                  ),
-                                  child: pw.Center(
-                                    child: pw.Text("QR Missing", style: const pw.TextStyle(fontSize: 5)),
-                                  ),
-                                ),
-                        ],
-                      ),
-                    ),
-                    pw.Expanded(
-                      child: pw.Table(
-                        border: pw.TableBorder.all(width: 0.5),
-                        columnWidths: const {
-                          0: pw.FixedColumnWidth(50),
-                          1: pw.FlexColumnWidth(1),
-                          2: pw.FixedColumnWidth(30),
-                          3: pw.FixedColumnWidth(45),
-                          4: pw.FixedColumnWidth(30),
-                          5: pw.FixedColumnWidth(45),
-                          6: pw.FixedColumnWidth(55),
-                        },
-                        children: [
-                          pw.TableRow(
-                            decoration: const pw.BoxDecoration(color: PdfColors.grey200),
-                            children: [
-                              _buildTableCell("HSN/SAC", isHeader: true, align: pw.Alignment.center),
-                              _buildTableCell("Taxable Value", isHeader: true, align: pw.Alignment.center),
-                              _buildTableCell("CGST Rate", isHeader: true, align: pw.Alignment.center),
-                              _buildTableCell("CGST Amount", isHeader: true, align: pw.Alignment.center),
-                              _buildTableCell("SGST Rate", isHeader: true, align: pw.Alignment.center),
-                              _buildTableCell("SGST Amount", isHeader: true, align: pw.Alignment.center),
-                              _buildTableCell("Total Tax Amount", isHeader: true, align: pw.Alignment.center),
-                            ],
-                          ),
-                          ...hsnTaxableMap.entries.map((entry) {
-                            double taxableVal = entry.value;
-                            double cgstVal = taxableVal * 0.09;
-                            double sgstVal = taxableVal * 0.09;
-                            return pw.TableRow(
-                              children: [
-                                _buildTableCell(entry.key, align: pw.Alignment.center),
-                                _buildTableCell(taxableVal.toStringAsFixed(2), align: pw.Alignment.centerRight),
-                                _buildTableCell("9%", align: pw.Alignment.center),
-                                _buildTableCell(cgstVal.toStringAsFixed(2), align: pw.Alignment.centerRight),
-                                _buildTableCell("9%", align: pw.Alignment.center),
-                                _buildTableCell(sgstVal.toStringAsFixed(2), align: pw.Alignment.centerRight),
-                                _buildTableCell((cgstVal + sgstVal).toStringAsFixed(2), align: pw.Alignment.centerRight),
-                              ],
-                            );
-                          }),
-                          pw.TableRow(
-                            decoration: const pw.BoxDecoration(color: PdfColors.grey100),
-                            children: [
-                              _buildTableCell("Total", isBold: true, align: pw.Alignment.center),
-                              _buildTableCell(subtotal.toStringAsFixed(2), align: pw.Alignment.centerRight, isBold: true),
-                              _buildTableCell(""),
-                              _buildTableCell(cgst.toStringAsFixed(2), align: pw.Alignment.centerRight, isBold: true),
-                              _buildTableCell(""),
-                              _buildTableCell(sgst.toStringAsFixed(2), align: pw.Alignment.centerRight, isBold: true),
-                              _buildTableCell((cgst + sgst).toStringAsFixed(2), align: pw.Alignment.centerRight, isBold: true),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                
+pw.Row(
+  crossAxisAlignment: pw.CrossAxisAlignment.start,
+  children: [
+    // Dynamic UPI QR Code
+    pw.Container(
+      width: 65,
+      height: 65,
+      padding: const pw.EdgeInsets.all(3),
+      decoration: pw.BoxDecoration(
+        border: pw.Border.all(
+          width: 0.5,
+          color: PdfColors.grey400,
+        ),
+      ),
+      child: pw.Column(
+        mainAxisAlignment: pw.MainAxisAlignment.center,
+        children: [
+          pw.Text(
+            "Scan to Pay",
+            style: pw.TextStyle(
+              fontSize: 5,
+              fontWeight: pw.FontWeight.bold,
+            ),
+          ),
+          pw.SizedBox(height: 3),
+          pw.BarcodeWidget(
+            barcode: pw.Barcode.qrCode(),
+            data: upiQrData,
+            width: 48,
+            height: 48,
+            drawText: false,
+          ),
+        ],
+      ),
+    ),
+
+    // Keep your existing tax table here
+    pw.Expanded(
+      child: pw.Table(
+        // KEEP YOUR EXISTING TABLE CODE UNCHANGED
+      ),
+    ),
+  ],
+),
 
                 // 7. FOOTER DECLARATION & SIGNATURE
                 pw.Container(
@@ -442,7 +432,7 @@ class PdfInvoiceApi {
                       pw.Column(
                         crossAxisAlignment: pw.CrossAxisAlignment.start,
                         children: [
-                          pw.Text("Company's PAN : AEYFS2200Q", style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold)),
+                          pw.Text("Company's PAN : GABPM2127R", style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold)),
                           pw.SizedBox(height: 2),
                           pw.Text("Declaration:", style: const pw.TextStyle(fontSize: 5.5)),
                           pw.Text("We declare that this invoice shows the actual price of the\ngoods described and that all particulars are true and correct.", style: const pw.TextStyle(fontSize: 5.5)),
@@ -451,7 +441,7 @@ class PdfInvoiceApi {
                       pw.Column(
                         crossAxisAlignment: pw.CrossAxisAlignment.end,
                         children: [
-                          pw.Text("for SHUBH LAABH PLASTIC INDUSTRIES", style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold, color: PdfColors.red800)),
+                          pw.Text("for NMK Traders", style: pw.TextStyle(fontSize: 6.5, fontWeight: pw.FontWeight.bold, color: PdfColors.red800)),
                           pw.SizedBox(height: 20),
                           pw.Text("Authorised Signatory", style: const pw.TextStyle(fontSize: 6.5)),
                         ],

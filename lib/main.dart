@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'item_model.dart';
 import 'pdf_invoice_api.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   runApp(const MyApp());
@@ -35,7 +36,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
   final _formKey = GlobalKey<FormState>();
 
   // Meta details controllers
-  final TextEditingController _invoiceSeqController = TextEditingController(text: '1317');
+  final TextEditingController _invoiceSeqController = TextEditingController(text: '1');
   final TextEditingController _dispatchDocNoController = TextEditingController();
   final TextEditingController _eWayBillNoController = TextEditingController();
   final TextEditingController _buyersOrderNoController = TextEditingController();
@@ -45,6 +46,21 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
   final TextEditingController _lorryNameController = TextEditingController();
   final TextEditingController _otherReferencesController = TextEditingController();
   final TextEditingController _creditDaysController = TextEditingController();
+  // Buyer Details Controllers
+final TextEditingController _buyerNameController =
+    TextEditingController();
+final TextEditingController _buyerAddressController =
+    TextEditingController();
+final TextEditingController _buyerStateController =
+    TextEditingController(text: 'Tamil Nadu');
+final TextEditingController _buyerStateCodeController =
+    TextEditingController(text: '33');
+final TextEditingController _buyerPhoneController =
+    TextEditingController();
+final TextEditingController _placeOfSupplyController =
+    TextEditingController(text: 'Tamil Nadu');
+static const int _initialInvoiceNumber = 1;
+static const String _invoiceSequenceKey = 'next_invoice_number';
 
   DateTime _selectedDate = DateTime.now();
   Uint8List? _logoBytes;
@@ -53,23 +69,56 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     InvoiceItem(description: '', hsn: ''),
   ];
 
-  @override
-  void initState() {
-    super.initState();
-    _loadDefaultLogo();
-  }
+@override
+void initState() {
+  super.initState();
 
-  Future<void> _loadDefaultLogo() async {
-    try {
-      final ByteData data = await rootBundle.load('LOGO.jpg');
-      setState(() {
-        _logoBytes = data.buffer.asUint8List();
-      });
-    } catch (e) {
-      debugPrint("Logo image not found in assets, proceeding without logo.");
-    }
-  }
+  _loadDefaultLogo();
+  _loadInvoiceNumber();
+}
 
+  //Future<void> _loadDefaultLogo() async {
+  //  try {
+    //  final ByteData data = await rootBundle.load('LOGO.jpg');
+    //  setState(() {
+      //  _logoBytes = data.buffer.asUint8List();
+      //});
+    //} catch (e) {
+    //  debugPrint("Logo image not found in assets, proceeding without logo.");
+   // }
+  //}
+
+Future<void> _loadInvoiceNumber() async {
+  final prefs = await SharedPreferences.getInstance();
+
+  final savedNumber =
+      prefs.getInt(_invoiceSequenceKey) ?? _initialInvoiceNumber;
+
+  if (!mounted) return;
+
+  setState(() {
+    _invoiceSeqController.text = savedNumber.toString();
+  });
+}
+
+Future<void> _loadDefaultLogo() async {
+  try {
+    final ByteData data =
+        await rootBundle.load('assets/images/LOGO.jpg');
+
+    final Uint8List bytes = data.buffer.asUint8List();
+
+    if (!mounted) return;
+
+    setState(() {
+      _logoBytes = bytes;
+    });
+
+    debugPrint("Logo loaded successfully");
+  } catch (e) {
+    debugPrint("Logo loading failed: $e");
+  }
+}
   void _addItem() {
     setState(() {
       _items.add(InvoiceItem(description: '', hsn: ''));
@@ -84,18 +133,36 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     }
   }
 
-  double get _subtotal {
-    return _items.fold(0.0, (sum, item) => sum + item.totalAmount);
-  }
+//double get _subtotal {
+//  return _items.fold(0.0, (sum, item) => sum + item.taxableAmount);
+//}
 
-  double get _cgst => _subtotal * 0.09;
-  double get _sgst => _subtotal * 0.09;
+ // double get _cgst => _subtotal * 0.09;
+ // double get _sgst => _subtotal * 0.09;
 
-  double get _rawGrandTotal => _subtotal + _cgst + _sgst;
+  //double get _rawGrandTotal => _subtotal + _cgst + _sgst;
 
-  double get _grandTotal => _rawGrandTotal.roundToDouble();
+  //double get _grandTotal => _rawGrandTotal.roundToDouble();
 
-  double get _roundOff => _grandTotal - _rawGrandTotal;
+double get _subtotal =>
+    _items.fold(0.0, (sum, item) => sum + item.taxableAmount);
+
+double get _cgst => _subtotal * 0.09;
+
+double get _sgst => _subtotal * 0.09;
+
+double get _rawGrandTotal {
+  return _subtotal + _cgst + _sgst;
+}
+
+double get _roundOff {
+  return _rawGrandTotal.roundToDouble() - _rawGrandTotal;
+}
+
+double get _grandTotal {
+  return _rawGrandTotal + _roundOff;
+}
+
 
   Future<void> _selectDate(BuildContext context) async {
     final DateTime? picked = await showDatePicker(
@@ -111,34 +178,85 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
     }
   }
 
-  void _generateAndPrintPdf() {
-    if (_formKey.currentState!.validate()) {
-      _formKey.currentState!.save();
-
-      int invoiceSeq = int.tryParse(_invoiceSeqController.text) ?? 1000;
-
-      PdfInvoiceApi.generateAndPrint(
-        _items,
-        _subtotal,
-        _cgst,
-        _sgst,
-        _roundOff,
-        _grandTotal,
-        invoiceSequence: invoiceSeq,
-        invoiceDate: _selectedDate,
-        dispatchDocNo: _dispatchDocNoController.text,
-        eWayBillNo: _eWayBillNoController.text,
-        buyersOrderNo: _buyersOrderNoController.text,
-        vehicleNo: _vehicleNoController.text,
-        destination: _destinationController.text,
-        dispatchedThrough: _dispatchedThroughController.text,
-        lorryName: _lorryNameController.text,
-        otherReferences: _otherReferencesController.text,
-        creditDays: _creditDaysController.text,
-        logoBytes: _logoBytes,
-      );
-    }
+  Future<void> _generateAndPrintPdf() async {
+  if (!_formKey.currentState!.validate()) {
+    return;
   }
+
+  _formKey.currentState!.save();
+
+  final int? invoiceSeq =
+      int.tryParse(_invoiceSeqController.text.trim());
+
+  if (invoiceSeq == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Please enter a valid invoice number'),
+      ),
+    );
+    return;
+  }
+
+  try {
+    // Generate PDF using the current invoice number
+    await PdfInvoiceApi.generateAndPrint(
+      _items,
+      _subtotal,
+      _cgst,
+      _sgst,
+      _roundOff,
+      _grandTotal,
+      invoiceSequence: invoiceSeq,
+      invoiceDate: _selectedDate,
+      dispatchDocNo: _dispatchDocNoController.text,
+      eWayBillNo: _eWayBillNoController.text,
+      buyersOrderNo: _buyersOrderNoController.text,
+      vehicleNo: _vehicleNoController.text,
+      destination: _destinationController.text,
+      dispatchedThrough: _dispatchedThroughController.text,
+      lorryName: _lorryNameController.text,
+      otherReferences: _otherReferencesController.text,
+      creditDays: _creditDaysController.text,
+      logoBytes: _logoBytes,
+      upiId: 'mahakalidossm@oksbi',
+
+      // Buyer Details
+      buyerName: _buyerNameController.text,
+      buyerAddress: _buyerAddressController.text,
+      buyerState: _buyerStateController.text,
+      buyerStateCode: _buyerStateCodeController.text,
+      buyerPhone: _buyerPhoneController.text,
+      placeOfSupply: _placeOfSupplyController.text,
+    );
+
+    // Save the next invoice number after PDF generation
+    final int nextNumber = invoiceSeq + 1;
+
+    final prefs = await SharedPreferences.getInstance();
+
+    await prefs.setInt(_invoiceSequenceKey, nextNumber);
+
+    if (!mounted) return;
+
+    setState(() {
+      _invoiceSeqController.text = nextNumber.toString();
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Next invoice number: $nextNumber'),
+      ),
+    );
+  } catch (e) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('PDF generation failed: $e'),
+      ),
+    );
+  }
+}
 
   @override
   Widget build(BuildContext context) {
@@ -179,7 +297,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                               controller: _invoiceSeqController,
                               decoration: const InputDecoration(
                                 labelText: 'Invoice Sequence Number',
-                                hintText: '1317',
+                                hintText: '1',
                               ),
                               keyboardType: TextInputType.number,
                               validator: (val) => val == null || val.isEmpty ? 'Required' : null,
@@ -282,6 +400,89 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
               ),
               const SizedBox(height: 20),
 
+              // BUYER DETAILS SECTION
+              Card(
+                elevation: 2,
+                child: Padding(
+                  padding: const EdgeInsets.all(12.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        "Buyer Details",
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const Divider(),
+
+                      TextFormField(
+                        controller: _buyerNameController,
+                        decoration: const InputDecoration(
+                          labelText: 'Buyer Name',
+                        ),
+                      ),
+
+                      TextFormField(
+                        controller: _buyerAddressController,
+                        decoration: const InputDecoration(
+                          labelText: 'Buyer Address',
+                        ),
+                        maxLines: 2,
+                      ),
+
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _buyerStateController,
+                              decoration: const InputDecoration(
+                                labelText: 'State Name',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _buyerStateCodeController,
+                              decoration: const InputDecoration(
+                                labelText: 'State Code',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _buyerPhoneController,
+                              decoration: const InputDecoration(
+                                labelText: 'Phone Number',
+                              ),
+                              keyboardType: TextInputType.phone,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _placeOfSupplyController,
+                              decoration: const InputDecoration(
+                                labelText: 'Place of Supply',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 20),
+
               // ITEMS SECTION
               const Text(
                 "Line Items",
@@ -330,15 +531,15 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              Expanded(
-                                child: TextFormField(
-                                  initialValue: item.weight?.toString() ?? '',
-                                  decoration: const InputDecoration(labelText: 'Weight/Pipe'),
-                                  keyboardType: TextInputType.number,
-                                  onChanged: (val) => item.weight = double.tryParse(val),
-                                  onSaved: (val) => item.weight = double.tryParse(val ?? ''),
-                                ),
-                              ),
+                             // Expanded(
+                             //   child: TextFormField(
+                             //     initialValue: item.weight?.toString() ?? '',
+                             //     decoration: const InputDecoration(labelText: 'Weight/Pipe'),
+                             //     keyboardType: TextInputType.number,
+                             //     onChanged: (val) => item.weight = double.tryParse(val),
+                             //     onSaved: (val) => item.weight = double.tryParse(val ?? ''),
+                             //   ),
+                            //  ),
                             ],
                           ),
                           Row(
@@ -360,7 +561,7 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
                               Expanded(
                                 child: TextFormField(
                                   initialValue: item.rateInclusive?.toString() ?? '',
-                                  decoration: const InputDecoration(labelText: 'Rate (Incl. Tax)'),
+                                  decoration: const InputDecoration(labelText: 'Rate (Incl. GST)'),
                                   keyboardType: TextInputType.number,
                                   onChanged: (val) {
                                     setState(() {
@@ -461,4 +662,16 @@ class _InvoiceFormScreenState extends State<InvoiceFormScreen> {
       ),
     );
   }
+  @override
+void dispose() {
+  // Buyer controllers
+  _buyerNameController.dispose();
+  _buyerAddressController.dispose();
+  _buyerStateController.dispose();
+  _buyerStateCodeController.dispose();
+  _buyerPhoneController.dispose();
+  _placeOfSupplyController.dispose();
+
+  super.dispose();
+}
 }
