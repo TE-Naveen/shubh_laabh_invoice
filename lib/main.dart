@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'item_model.dart';
 import 'pdf_invoice_api.dart';
+import 'database/database_helper.dart';
+import 'customer_history_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -177,28 +179,100 @@ double get _grandTotal {
       });
     }
   }
+Future<void> _searchCustomer() async {
+  final phone = _buyerPhoneController.text.trim();
 
-  Future<void> _generateAndPrintPdf() async {
-  if (!_formKey.currentState!.validate()) {
-    return;
-  }
-
-  _formKey.currentState!.save();
-
-  final int? invoiceSeq =
-      int.tryParse(_invoiceSeqController.text.trim());
-
-  if (invoiceSeq == null) {
+  if (phone.isEmpty) {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Please enter a valid invoice number'),
+        content: Text('Enter customer phone number first'),
       ),
     );
     return;
   }
 
   try {
-    // Generate PDF using the current invoice number
+    final customer =
+        await DatabaseHelper.instance.findCustomerByPhone(phone);
+
+    if (!mounted) return;
+
+    if (customer == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('New customer. Enter their details.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _buyerNameController.text = customer['name'] ?? '';
+      _buyerAddressController.text = customer['address'] ?? '';
+      _buyerStateController.text = customer['state'] ?? '';
+      _buyerStateCodeController.text = customer['state_code'] ?? '';
+      _placeOfSupplyController.text =
+          customer['place_of_supply'] ?? '';
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Customer details loaded successfully'),
+      ),
+    );
+  } catch (e) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Customer search failed: $e')),
+    );
+  }
+}
+
+  
+Future<void> _generateAndPrintPdf() async {
+  if (!_formKey.currentState!.validate()) {
+    return;
+  }
+
+  _formKey.currentState!.save();
+
+  final invoiceSeq =
+      int.tryParse(_invoiceSeqController.text.trim());
+
+  if (invoiceSeq == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Enter a valid invoice number')),
+    );
+    return;
+  }
+
+  final phone = _buyerPhoneController.text.trim();
+
+  if (phone.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Customer phone number is required'),
+      ),
+    );
+    return;
+  }
+
+  try {
+    // Prevent duplicate invoice numbers
+    final alreadyExists =
+        await DatabaseHelper.instance.invoiceNumberExists(invoiceSeq);
+
+    if (alreadyExists) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This invoice number already exists'),
+        ),
+      );
+      return;
+    }
+
+    // Generate PDF
     await PdfInvoiceApi.generateAndPrint(
       _items,
       _subtotal,
@@ -219,19 +293,61 @@ double get _grandTotal {
       creditDays: _creditDaysController.text,
       logoBytes: _logoBytes,
       upiId: 'mahakalidossm@oksbi',
-
-      // Buyer Details
       buyerName: _buyerNameController.text,
       buyerAddress: _buyerAddressController.text,
       buyerState: _buyerStateController.text,
       buyerStateCode: _buyerStateCodeController.text,
-      buyerPhone: _buyerPhoneController.text,
+      buyerPhone: phone,
       placeOfSupply: _placeOfSupplyController.text,
     );
 
-    // Save the next invoice number after PDF generation
-    final int nextNumber = invoiceSeq + 1;
+    // Prepare invoice information
+    final invoiceData = {
+      'invoice_sequence': invoiceSeq,
+      'invoice_date': _selectedDate.toIso8601String(),
+      'customer_phone': phone,
+      'buyer_name': _buyerNameController.text,
+      'buyer_address': _buyerAddressController.text,
+      'buyer_state': _buyerStateController.text,
+      'buyer_state_code': _buyerStateCodeController.text,
+      'buyer_phone': phone,
+      'place_of_supply': _placeOfSupplyController.text,
+      'dispatch_doc_no': _dispatchDocNoController.text,
+      'eway_bill_no': _eWayBillNoController.text,
+      'buyers_order_no': _buyersOrderNoController.text,
+      'vehicle_no': _vehicleNoController.text,
+      'destination': _destinationController.text,
+      'dispatched_through': _dispatchedThroughController.text,
+      'lorry_name': _lorryNameController.text,
+      'other_references': _otherReferencesController.text,
+      'credit_days': _creditDaysController.text,
+      'subtotal': _subtotal,
+      'cgst': _cgst,
+      'sgst': _sgst,
+      'round_off': _roundOff,
+      'grand_total': _grandTotal,
+    };
 
+    // Prepare invoice line items
+    final itemData = _items.map((item) {
+      return {
+        'description': item.description,
+        'hsn': item.hsn,
+        'qty': item.qty,
+        'rate_inclusive': item.rateInclusive,
+        'taxable_amount': item.taxableAmount,
+        'total_amount': item.totalAmount,
+      };
+    }).toList();
+
+    // Save invoice and customer together
+    await DatabaseHelper.instance.saveInvoice(
+      invoice: invoiceData,
+      items: itemData,
+    );
+
+    // Save next invoice number
+    final nextNumber = invoiceSeq + 1;
     final prefs = await SharedPreferences.getInstance();
 
     await prefs.setInt(_invoiceSequenceKey, nextNumber);
@@ -243,17 +359,15 @@ double get _grandTotal {
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Next invoice number: $nextNumber'),
+      const SnackBar(
+        content: Text('Invoice generated and saved successfully'),
       ),
     );
   } catch (e) {
     if (!mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('PDF generation failed: $e'),
-      ),
+      SnackBar(content: Text('Invoice operation failed: $e')),
     );
   }
 }
@@ -261,15 +375,28 @@ double get _grandTotal {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Generate Tax Invoice'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.print),
-            onPressed: _generateAndPrintPdf,
+appBar: AppBar(
+  title: const Text('Generate Tax Invoice'),
+  actions: [
+    IconButton(
+      icon: const Icon(Icons.history),
+      tooltip: 'Customer Bill History',
+      onPressed: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) =>
+                const CustomerHistoryScreen(),
           ),
-        ],
-      ),
+        );
+      },
+    ),
+    IconButton(
+      icon: const Icon(Icons.print),
+      onPressed: _generateAndPrintPdf,
+    ),
+  ],
+),
       body: Form(
         key: _formKey,
         child: SingleChildScrollView(
@@ -472,6 +599,16 @@ double get _grandTotal {
                               decoration: const InputDecoration(
                                 labelText: 'Place of Supply',
                               ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: OutlinedButton.icon(
+                              onPressed: _searchCustomer,
+                              icon: const Icon(Icons.search),
+                              label: const Text('Find Customer'),
                             ),
                           ),
                         ],
