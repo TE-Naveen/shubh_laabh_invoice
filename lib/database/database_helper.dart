@@ -17,8 +17,9 @@ class DatabaseHelper {
 
     _database = await openDatabase(
       path,
-      version: 1,
-      onCreate: _createDatabase,
+     version: 3,
+     onCreate: _createDatabase,
+     onUpgrade: _onUpgrade,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -26,7 +27,76 @@ class DatabaseHelper {
 
     return _database!;
   }
+Future<void> _onUpgrade(
+  Database db,
+  int oldVersion,
+  int newVersion,
+) async {
+  if (oldVersion < 2) {
+    await db.execute('''
+      CREATE TABLE payments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        invoice_id INTEGER NOT NULL,
+        amount REAL NOT NULL,
+        payment_date TEXT NOT NULL,
+        payment_mode TEXT NOT NULL,
+        reference_no TEXT,
+        notes TEXT,
+        FOREIGN KEY (invoice_id)
+          REFERENCES invoices(id)
+          ON DELETE CASCADE
+      )
+    ''');
+  }
 
+  if (oldVersion < 3) {
+    await db.execute(
+      'ALTER TABLE payments ADD COLUMN previous_balance REAL',
+    );
+
+    await db.execute(
+      'ALTER TABLE payments ADD COLUMN balance_after REAL',
+    );
+
+    // Populate balance snapshots for payments already recorded.
+    final oldPayments = await db.rawQuery('''
+      SELECT
+        p.id,
+        p.invoice_id,
+        p.amount,
+        i.grand_total
+      FROM payments p
+      INNER JOIN invoices i ON i.id = p.invoice_id
+      ORDER BY p.invoice_id ASC, p.id ASC
+    ''');
+
+    final runningBalances = <int, double>{};
+
+    for (final payment in oldPayments) {
+      final id = payment['id'] as int;
+      final invoiceId = payment['invoice_id'] as int;
+      final total = (payment['grand_total'] as num).toDouble();
+      final amount = (payment['amount'] as num).toDouble();
+
+      final previous =
+          runningBalances[invoiceId] ?? total;
+
+      final after = (previous - amount).clamp(0.0, total);
+
+      await db.update(
+        'payments',
+        {
+          'previous_balance': previous,
+          'balance_after': after,
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+
+      runningBalances[invoiceId] = after;
+    }
+  }
+}
   Future<void> _createDatabase(Database db, int version) async {
     await db.execute('''
       CREATE TABLE customers (
@@ -85,6 +155,22 @@ class DatabaseHelper {
           ON DELETE CASCADE
       )
     ''');
+    await db.execute('''
+  CREATE TABLE payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_id INTEGER NOT NULL,
+    amount REAL NOT NULL,
+    payment_date TEXT NOT NULL,
+    payment_mode TEXT NOT NULL,
+    reference_no TEXT,
+    notes TEXT,
+    previous_balance REAL,
+    balance_after REAL,
+    FOREIGN KEY (invoice_id)
+      REFERENCES invoices(id)
+      ON DELETE CASCADE
+  )
+''');
   }
 
   // Find customer using unique phone number
@@ -252,5 +338,159 @@ class DatabaseHelper {
   );
 
   return result.isNotEmpty;
+}
+// Add a payment against an invoice
+Future<int> addPayment({
+  required int invoiceId,
+  required double amount,
+  required DateTime paymentDate,
+  required String paymentMode,
+  String referenceNo = '',
+  String notes = '',
+}) async {
+  final db = await database;
+
+  if (amount <= 0) {
+    throw Exception('Payment amount must be greater than zero');
+  }
+
+  return await db.transaction((txn) async {
+    final invoiceResult = await txn.query(
+      'invoices',
+      columns: ['grand_total'],
+      where: 'id = ?',
+      whereArgs: [invoiceId],
+    );
+
+    if (invoiceResult.isEmpty) {
+      throw Exception('Invoice not found');
+    }
+
+    final invoiceTotal =
+        (invoiceResult.first['grand_total'] as num).toDouble();
+
+    final paidResult = await txn.rawQuery(
+      '''
+      SELECT COALESCE(SUM(amount), 0) AS total_paid
+      FROM payments
+      WHERE invoice_id = ?
+      ''',
+      [invoiceId],
+    );
+
+    final alreadyPaid =
+        (paidResult.first['total_paid'] as num).toDouble();
+
+    final previousBalance = invoiceTotal - alreadyPaid;
+
+    if (amount > previousBalance + 0.001) {
+      throw Exception(
+        'Payment exceeds outstanding balance of '
+        '₹${previousBalance.toStringAsFixed(2)}',
+      );
+    }
+
+    final balanceAfter =
+        (previousBalance - amount).clamp(0.0, invoiceTotal);
+
+    return await txn.insert('payments', {
+      'invoice_id': invoiceId,
+      'amount': amount,
+      'payment_date': paymentDate.toIso8601String(),
+      'payment_mode': paymentMode,
+      'reference_no': referenceNo,
+      'notes': notes,
+      'previous_balance': previousBalance,
+      'balance_after': balanceAfter,
+    });
+  });
+}
+// Get all payments for an invoice
+Future<List<Map<String, dynamic>>> getPaymentsForInvoice(
+  int invoiceId,
+) async {
+  final db = await database;
+
+  return db.query(
+    'payments',
+    where: 'invoice_id = ?',
+    whereArgs: [invoiceId],
+    orderBy: 'payment_date DESC, id DESC',
+  );
+}
+
+// Calculate total amount received
+Future<double> getTotalPaidForInvoice(int invoiceId) async {
+  final db = await database;
+
+  final result = await db.rawQuery(
+    '''
+    SELECT COALESCE(SUM(amount), 0) AS total_paid
+    FROM payments
+    WHERE invoice_id = ?
+    ''',
+    [invoiceId],
+  );
+
+  return (result.first['total_paid'] as num).toDouble();
+}
+
+// Calculate outstanding balance
+Future<double> getBalanceForInvoice(int invoiceId) async {
+  final db = await database;
+
+  final result = await db.query(
+    'invoices',
+    columns: ['grand_total'],
+    where: 'id = ?',
+    whereArgs: [invoiceId],
+  );
+
+  if (result.isEmpty) return 0;
+
+  final total = (result.first['grand_total'] as num).toDouble();
+  final paid = await getTotalPaidForInvoice(invoiceId);
+
+  return total - paid;
+}
+
+Future<Map<String, dynamic>?> getPaymentWithInvoice(
+  int paymentId,
+) async {
+  final db = await database;
+
+  final result = await db.rawQuery(
+    '''
+    SELECT
+      p.id AS payment_id,
+      p.amount AS payment_amount,
+      p.payment_date,
+      p.payment_mode,
+      p.reference_no,
+      p.notes,
+      p.previous_balance,
+      p.balance_after,
+
+      i.id AS invoice_id,
+      i.invoice_sequence,
+      i.invoice_date,
+      i.grand_total,
+      i.buyer_name,
+      i.buyer_address,
+      i.buyer_phone,
+      i.customer_phone
+
+    FROM payments p
+    INNER JOIN invoices i
+      ON p.invoice_id = i.id
+
+    WHERE p.id = ?
+    ''',
+    [paymentId],
+  );
+
+  if (result.isEmpty) return null;
+
+  return result.first;
 }
 }

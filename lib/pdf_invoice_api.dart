@@ -35,6 +35,7 @@ class PdfInvoiceApi {
     String buyerStateCode = '',
     String buyerPhone = '',
     String placeOfSupply = '',
+    bool share = false,
   }) async {
     final pdf = pw.Document();
 
@@ -472,9 +473,18 @@ pw.Row(
       ),
     );
 
-    await Printing.layoutPdf(
-      onLayout: (PdfPageFormat format) async => pdf.save(),
-    );
+final pdfBytes = await pdf.save();
+
+if (share) {
+  await Printing.sharePdf(
+    bytes: pdfBytes,
+    filename: 'Invoice_$invoiceSequence.pdf',
+  );
+} else {
+  await Printing.layoutPdf(
+    onLayout: (PdfPageFormat format) async => pdfBytes,
+  );
+}
   }
 
   // HELPER METHOD FOR INVOICE NUMBER FORMATTING

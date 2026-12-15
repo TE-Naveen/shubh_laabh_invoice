@@ -4,6 +4,7 @@ import 'item_model.dart';
 import 'pdf_invoice_api.dart';
 import 'database/database_helper.dart';
 import 'customer_history_screen.dart';
+import 'backup_restore_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -392,6 +393,18 @@ appBar: AppBar(
       },
     ),
     IconButton(
+  icon: const Icon(Icons.backup),
+  tooltip: 'Backup & Restore',
+  onPressed: () {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const BackupRestoreScreen(),
+      ),
+    );
+  },
+),
+    IconButton(
       icon: const Icon(Icons.print),
       onPressed: _generateAndPrintPdf,
     ),
@@ -601,7 +614,7 @@ appBar: AppBar(
                               ),
                             ),
                           ),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 5),
 
                           Align(
                             alignment: Alignment.centerLeft,
