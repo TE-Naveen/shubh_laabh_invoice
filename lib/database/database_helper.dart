@@ -17,7 +17,7 @@ class DatabaseHelper {
 
     _database = await openDatabase(
       path,
-     version: 3,
+     version: 5,
      onCreate: _createDatabase,
      onUpgrade: _onUpgrade,
       onConfigure: (db) async {
@@ -96,6 +96,56 @@ Future<void> _onUpgrade(
       runningBalances[invoiceId] = after;
     }
   }
+
+if (oldVersion < 4) {
+  await db.execute('''
+    CREATE TABLE expenses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      expense_date TEXT NOT NULL,
+      category TEXT NOT NULL,
+      description TEXT,
+      amount REAL NOT NULL,
+      payment_mode TEXT,
+      reference_no TEXT,
+      notes TEXT
+    )
+  ''');
+}
+if (oldVersion < 5) {
+  await db.execute('''
+    CREATE TABLE purchases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      purchase_date TEXT NOT NULL,
+      supplier_name TEXT NOT NULL,
+      supplier_invoice_no TEXT,
+      subtotal REAL NOT NULL DEFAULT 0,
+      cgst REAL NOT NULL DEFAULT 0,
+      sgst REAL NOT NULL DEFAULT 0,
+      grand_total REAL NOT NULL DEFAULT 0,
+      payment_mode TEXT,
+      notes TEXT
+    )
+  ''');
+
+  await db.execute('''
+    CREATE TABLE purchase_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      purchase_id INTEGER NOT NULL,
+      product_name TEXT NOT NULL,
+      hsn TEXT,
+      quantity REAL NOT NULL DEFAULT 0,
+      unit TEXT,
+      rate REAL NOT NULL DEFAULT 0,
+      taxable_amount REAL NOT NULL DEFAULT 0,
+      cgst REAL NOT NULL DEFAULT 0,
+      sgst REAL NOT NULL DEFAULT 0,
+      total_amount REAL NOT NULL DEFAULT 0,
+      FOREIGN KEY (purchase_id)
+        REFERENCES purchases(id)
+        ON DELETE CASCADE
+    )
+  ''');
+}
 }
   Future<void> _createDatabase(Database db, int version) async {
     await db.execute('''
@@ -168,6 +218,54 @@ Future<void> _onUpgrade(
     balance_after REAL,
     FOREIGN KEY (invoice_id)
       REFERENCES invoices(id)
+      ON DELETE CASCADE
+  )
+''');
+
+await db.execute('''
+  CREATE TABLE expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    expense_date TEXT NOT NULL,
+    category TEXT NOT NULL,
+    description TEXT,
+    amount REAL NOT NULL,
+    payment_mode TEXT,
+    reference_no TEXT,
+    notes TEXT
+  )
+''');
+
+
+await db.execute('''
+  CREATE TABLE purchases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    purchase_date TEXT NOT NULL,
+    supplier_name TEXT NOT NULL,
+    supplier_invoice_no TEXT,
+    subtotal REAL NOT NULL DEFAULT 0,
+    cgst REAL NOT NULL DEFAULT 0,
+    sgst REAL NOT NULL DEFAULT 0,
+    grand_total REAL NOT NULL DEFAULT 0,
+    payment_mode TEXT,
+    notes TEXT
+  )
+''');
+
+await db.execute('''
+  CREATE TABLE purchase_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    purchase_id INTEGER NOT NULL,
+    product_name TEXT NOT NULL,
+    hsn TEXT,
+    quantity REAL NOT NULL DEFAULT 0,
+    unit TEXT,
+    rate REAL NOT NULL DEFAULT 0,
+    taxable_amount REAL NOT NULL DEFAULT 0,
+    cgst REAL NOT NULL DEFAULT 0,
+    sgst REAL NOT NULL DEFAULT 0,
+    total_amount REAL NOT NULL DEFAULT 0,
+    FOREIGN KEY (purchase_id)
+      REFERENCES purchases(id)
       ON DELETE CASCADE
   )
 ''');
@@ -493,4 +591,384 @@ Future<Map<String, dynamic>?> getPaymentWithInvoice(
 
   return result.first;
 }
+
+Future<Map<String, dynamic>> getDashboardSummary() async {
+  final db = await database;
+
+  final result = await db.rawQuery('''
+    SELECT
+      COUNT(*) AS total_invoices,
+      COALESCE(SUM(grand_total), 0) AS total_sales
+    FROM invoices
+  ''');
+
+  final customerResult = await db.rawQuery('''
+    SELECT COUNT(*) AS total_customers
+    FROM customers
+  ''');
+
+  final paymentResult = await db.rawQuery('''
+    SELECT COALESCE(SUM(amount), 0) AS total_paid
+    FROM payments
+  ''');
+
+  final sales = (result.first['total_sales'] as num).toDouble();
+  final paid = (paymentResult.first['total_paid'] as num).toDouble();
+
+  return {
+    'total_invoices': result.first['total_invoices'] ?? 0,
+    'total_sales': sales,
+    'total_customers':
+        customerResult.first['total_customers'] ?? 0,
+    'total_paid': paid,
+    'pending_amount': sales - paid,
+  };
+}
+
+Future<List<Map<String, dynamic>>> getRecentInvoices({
+  int limit = 5,
+}) async {
+  final db = await database;
+
+  return await db.query(
+    'invoices',
+    orderBy: 'id DESC',
+    limit: limit,
+  );
+}
+
+Future<List<Map<String, dynamic>>> getMonthlySales() async {
+  final db = await database;
+
+  final invoices = await db.query(
+    'invoices',
+    columns: ['invoice_date', 'grand_total'],
+  );
+
+  final now = DateTime.now();
+  final monthlyTotals = <String, double>{};
+
+  for (int i = 5; i >= 0; i--) {
+    final month = DateTime(now.year, now.month - i, 1);
+    final key =
+        '${month.year}-${month.month.toString().padLeft(2, '0')}';
+
+    monthlyTotals[key] = 0;
+  }
+
+  for (final invoice in invoices) {
+    final date = DateTime.tryParse(
+      invoice['invoice_date']?.toString() ?? '',
+    );
+    //debugPrint('Saved invoice date: ${invoice['invoice_date']}');
+
+    if (date == null) continue;
+
+    final key =
+        '${date.year}-${date.month.toString().padLeft(2, '0')}';
+
+    if (monthlyTotals.containsKey(key)) {
+      monthlyTotals[key] =
+          monthlyTotals[key]! +
+          ((invoice['grand_total'] as num?)?.toDouble() ?? 0);
+    }
+  }
+
+  return monthlyTotals.entries.map((entry) {
+    return {
+      'month': entry.key,
+      'total': entry.value,
+    };
+  }).toList();
+}
+
+
+Future<Map<String, dynamic>> getSalesReport({
+  required DateTime startDate,
+  required DateTime endDate,
+}) async {
+  final db = await database;
+
+  final start = DateTime(
+    startDate.year,
+    startDate.month,
+    startDate.day,
+  );
+
+  final end = DateTime(
+    endDate.year,
+    endDate.month,
+    endDate.day,
+  ).add(const Duration(days: 1));
+
+  final result = await db.rawQuery(
+    '''
+    SELECT
+      COUNT(*) AS total_invoices,
+      COALESCE(SUM(subtotal), 0) AS taxable_amount,
+      COALESCE(SUM(cgst), 0) AS total_cgst,
+      COALESCE(SUM(sgst), 0) AS total_sgst,
+      COALESCE(SUM(grand_total), 0) AS total_sales
+    FROM invoices
+    WHERE invoice_date >= ?
+      AND invoice_date < ?
+    ''',
+    [
+      start.toIso8601String(),
+      end.toIso8601String(),
+    ],
+  );
+
+  final row = result.first;
+
+  return {
+    'total_invoices': row['total_invoices'] ?? 0,
+    'taxable_amount': row['taxable_amount'] ?? 0,
+    'total_cgst': row['total_cgst'] ?? 0,
+    'total_sgst': row['total_sgst'] ?? 0,
+    'total_gst':
+        (row['total_cgst'] as num).toDouble() +
+        (row['total_sgst'] as num).toDouble(),
+    'total_sales': row['total_sales'] ?? 0,
+  };
+}
+
+Future<int> addExpense({
+  required DateTime expenseDate,
+  required String category,
+  String description = '',
+  required double amount,
+  String paymentMode = '',
+  String referenceNo = '',
+  String notes = '',
+}) async {
+  final db = await database;
+
+  if (category.trim().isEmpty) {
+    throw Exception('Please enter an expense category.');
+  }
+
+  if (amount <= 0) {
+    throw Exception('Expense amount must be greater than zero.');
+  }
+
+  return await db.insert('expenses', {
+    'expense_date': expenseDate.toIso8601String(),
+    'category': category.trim(),
+    'description': description.trim(),
+    'amount': amount,
+    'payment_mode': paymentMode.trim(),
+    'reference_no': referenceNo.trim(),
+    'notes': notes.trim(),
+  });
+}
+
+Future<List<Map<String, dynamic>>> getAllExpenses() async {
+  final db = await database;
+
+  return await db.query(
+    'expenses',
+    orderBy: 'expense_date DESC, id DESC',
+  );
+}
+
+Future<int> deleteExpense(int expenseId) async {
+  final db = await database;
+
+  return await db.delete(
+    'expenses',
+    where: 'id = ?',
+    whereArgs: [expenseId],
+  );
+}
+
+Future<double> getTotalExpenses() async {
+  final db = await database;
+
+  final result = await db.rawQuery(
+    'SELECT SUM(amount) AS total_expenses FROM expenses',
+  );
+
+  return (result.first['total_expenses'] as num?)?.toDouble() ?? 0.0;
+}
+
+
+Future<Map<String, double>> getProfitLossReport({
+  required DateTime startDate,
+  required DateTime endDate,
+}) async {
+  final db = await database;
+
+  final start = DateTime(
+    startDate.year,
+    startDate.month,
+    startDate.day,
+  );
+
+  final endExclusive = DateTime(
+    endDate.year,
+    endDate.month,
+    endDate.day,
+  ).add(const Duration(days: 1));
+
+  final startString = start.toIso8601String();
+  final endString = endExclusive.toIso8601String();
+
+  final result = await db.rawQuery('''
+    SELECT
+      (
+        SELECT COALESCE(SUM(subtotal), 0)
+        FROM invoices
+        WHERE invoice_date >= ? AND invoice_date < ?
+      ) AS total_sales,
+
+      (
+        SELECT COALESCE(SUM(grand_total), 0)
+        FROM invoices
+        WHERE invoice_date >= ? AND invoice_date < ?
+      ) AS invoice_total,
+
+      (
+        SELECT COALESCE(SUM(amount), 0)
+        FROM expenses
+        WHERE expense_date >= ? AND expense_date < ?
+      ) AS total_expenses
+  ''', [
+    startString,
+    endString,
+    startString,
+    endString,
+    startString,
+    endString,
+  ]);
+
+  final row = result.first;
+
+  final totalSales =
+      (row['total_sales'] as num).toDouble();
+
+  final invoiceTotal =
+      (row['invoice_total'] as num).toDouble();
+
+  final totalExpenses =
+      (row['total_expenses'] as num).toDouble();
+
+  return {
+    'total_sales': totalSales,
+    'invoice_total': invoiceTotal,
+    'total_expenses': totalExpenses,
+    'profit_loss': totalSales - totalExpenses,
+  };
+}
+
+
+Future<int> addPurchase({
+  required DateTime purchaseDate,
+  required String supplierName,
+  String supplierInvoiceNo = '',
+  required double subtotal,
+  required double cgst,
+  required double sgst,
+  required double grandTotal,
+  String paymentMode = '',
+  String notes = '',
+  required List<Map<String, dynamic>> items,
+}) async {
+  final db = await database;
+
+  if (supplierName.trim().isEmpty) {
+    throw Exception('Please enter supplier name.');
+  }
+
+  if (items.isEmpty) {
+    throw Exception('Please add at least one purchase item.');
+  }
+
+  return await db.transaction((txn) async {
+    final purchaseId = await txn.insert('purchases', {
+      'purchase_date': purchaseDate.toIso8601String(),
+      'supplier_name': supplierName.trim(),
+      'supplier_invoice_no': supplierInvoiceNo.trim(),
+      'subtotal': subtotal,
+      'cgst': cgst,
+      'sgst': sgst,
+      'grand_total': grandTotal,
+      'payment_mode': paymentMode,
+      'notes': notes,
+    });
+
+    for (final item in items) {
+      await txn.insert('purchase_items', {
+        'purchase_id': purchaseId,
+        'product_name': item['product_name'],
+        'hsn': item['hsn'] ?? '',
+        'quantity': item['quantity'],
+        'unit': item['unit'] ?? '',
+        'rate': item['rate'],
+        'taxable_amount': item['taxable_amount'],
+        'cgst': item['cgst'],
+        'sgst': item['sgst'],
+        'total_amount': item['total_amount'],
+      });
+    }
+
+    return purchaseId;
+  });
+}
+
+
+Future<List<Map<String, dynamic>>> getAllPurchases() async {
+  final db = await database;
+
+  return await db.query(
+    'purchases',
+    orderBy: 'purchase_date DESC, id DESC',
+  );
+}
+
+
+Future<Map<String, dynamic>?> getPurchaseWithItems(
+  int purchaseId,
+) async {
+  final db = await database;
+
+  final purchases = await db.query(
+    'purchases',
+    where: 'id = ?',
+    whereArgs: [purchaseId],
+  );
+
+  if (purchases.isEmpty) return null;
+
+  final items = await db.query(
+    'purchase_items',
+    where: 'purchase_id = ?',
+    whereArgs: [purchaseId],
+  );
+
+  return {
+    'purchase': purchases.first,
+    'items': items,
+  };
+}
+
+
+Future<int> deletePurchase(int purchaseId) async {
+  final db = await database;
+
+  return await db.transaction((txn) async {
+    await txn.delete(
+      'purchase_items',
+      where: 'purchase_id = ?',
+      whereArgs: [purchaseId],
+    );
+
+    return await txn.delete(
+      'purchases',
+      where: 'id = ?',
+      whereArgs: [purchaseId],
+    );
+  });
+}
+
 }

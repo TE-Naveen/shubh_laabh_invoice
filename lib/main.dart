@@ -5,6 +5,11 @@ import 'pdf_invoice_api.dart';
 import 'database/database_helper.dart';
 import 'customer_history_screen.dart';
 import 'backup_restore_screen.dart';
+import 'dashboard_screen.dart';
+import 'sales_report_screen.dart';
+import 'expense_screen.dart';
+import 'profit_loss_screen.dart';
+import 'purchase_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -379,6 +384,56 @@ Future<void> _generateAndPrintPdf() async {
 appBar: AppBar(
   title: const Text('Generate Tax Invoice'),
   actions: [
+    // EXPENSE MANAGEMENT
+        IconButton(
+      icon: const Icon(Icons.money_off),
+      tooltip: 'Expense Management',
+      onPressed: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => const ExpenseScreen(),
+          ),
+        );
+      },
+    ),
+        IconButton(
+      icon: const Icon(Icons.account_balance_wallet),
+      tooltip: 'Profit & Loss Report',
+      onPressed: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => const ProfitLossScreen(),
+          ),
+        );
+      },
+    ),
+
+        IconButton(
+      icon: const Icon(Icons.shopping_cart),
+      tooltip: 'Purchase Management',
+      onPressed: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => const PurchaseScreen(),
+          ),
+        );
+      },
+    ),
+    IconButton(
+    icon: const Icon(Icons.bar_chart),
+    tooltip: 'Sales Reports',
+    onPressed: () {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => const SalesReportScreen(),
+        ),
+      );
+      },
+   ),
     IconButton(
       icon: const Icon(Icons.history),
       tooltip: 'Customer Bill History',
@@ -392,6 +447,18 @@ appBar: AppBar(
         );
       },
     ),
+    IconButton(
+    icon: const Icon(Icons.dashboard),
+    tooltip: 'Business Dashboard',
+    onPressed: () {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => const DashboardScreen(),
+        ),
+      );
+    },
+  ),
     IconButton(
   icon: const Icon(Icons.backup),
   tooltip: 'Backup & Restore',
