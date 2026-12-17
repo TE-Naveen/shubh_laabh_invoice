@@ -10,6 +10,7 @@ import 'sales_report_screen.dart';
 import 'expense_screen.dart';
 import 'profit_loss_screen.dart';
 import 'purchase_screen.dart';
+import 'home_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -28,7 +29,8 @@ class MyApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
         useMaterial3: true,
       ),
-      home: const InvoiceFormScreen(),
+     // home: const InvoiceFormScreen(),
+      home: const HomeScreen(),
     );
   }
 }

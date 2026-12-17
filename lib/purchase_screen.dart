@@ -13,7 +13,13 @@ class PurchaseScreen extends StatefulWidget {
 class _PurchaseScreenState extends State<PurchaseScreen> {
   final _formKey = GlobalKey<FormState>();
 
-  final _supplierController = TextEditingController();
+  //final _supplierController = TextEditingController();
+  final _amountPaidController =
+    TextEditingController(text: '0');
+
+List<Map<String, dynamic>> _suppliers = [];
+
+int? _selectedSupplierId;
   final _invoiceNoController = TextEditingController();
   final _productController = TextEditingController();
   final _hsnController = TextEditingController();
@@ -27,6 +33,9 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
 
   final List<Map<String, dynamic>> _items = [];
   List<Map<String, dynamic>> _purchases = [];
+  List<Map<String, dynamic>> _products = [];
+
+  int? _selectedProductId;
 
   bool _isSaving = false;
   bool _isLoading = true;
@@ -46,11 +55,14 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
   void initState() {
     super.initState();
     _loadPurchases();
+    _loadProducts();
+    _loadSuppliers();
   }
 
   @override
   void dispose() {
-    _supplierController.dispose();
+   // _supplierController.dispose();
+   _amountPaidController.dispose();
     _invoiceNoController.dispose();
     _productController.dispose();
     _hsnController.dispose();
@@ -59,6 +71,28 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
     _notesController.dispose();
     super.dispose();
   }
+  Future<void> _loadProducts() async {
+    await DatabaseHelper.instance.debugProductData();
+  final products =
+      await DatabaseHelper.instance.getAllProductsWithStock();
+
+  if (!mounted) return;
+
+  setState(() {
+    _products = products;
+  });
+}
+
+Future<void> _loadSuppliers() async {
+  final suppliers =
+      await DatabaseHelper.instance.getAllSuppliers();
+
+  if (!mounted) return;
+
+  setState(() {
+    _suppliers = suppliers;
+  });
+}
 
   Future<void> _loadPurchases() async {
     final purchases =
@@ -93,6 +127,38 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
         double.tryParse(_quantityController.text.trim());
     final rate = double.tryParse(_rateController.text.trim());
 
+    if (_selectedProductId == null) {
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(
+      content: Text('Please select a product from Inventory'),
+    ),
+  );
+  return;
+}
+
+if (_unit.trim().isEmpty) {
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(
+      content: Text('Please select a valid product unit.'),
+    ),
+  );
+  return;
+}
+
+final selectedProduct = _products.firstWhere(
+  (p) => p['id'] == _selectedProductId,
+  orElse: () => <String, dynamic>{},
+);
+
+if (selectedProduct.isEmpty) {
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(
+      content: Text('Selected product was not found in Inventory.'),
+    ),
+  );
+  return;
+}
+
     if (product.isEmpty || quantity == null ||
         rate == null || quantity <= 0 || rate < 0) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -110,6 +176,7 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
 
     setState(() {
       _items.add({
+        'product_id': _selectedProductId,
         'product_name': product,
         'hsn': _hsnController.text.trim(),
         'quantity': quantity,
@@ -125,7 +192,8 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
       _hsnController.clear();
       _quantityController.clear();
       _rateController.clear();
-      _unit = 'Kg';
+      _selectedProductId = null;
+      _unit = '';
     });
   }
 
@@ -135,70 +203,123 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
     });
   }
 
-  Future<void> _savePurchase() async {
-    if (!_formKey.currentState!.validate()) return;
+ 
+Future<void> _savePurchase() async {
+  if (!_formKey.currentState!.validate()) return;
 
-    if (_items.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please add at least one purchase item.'),
-        ),
-      );
-      return;
-    }
+  if (_items.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Please add at least one purchase item.'),
+      ),
+    );
+    return;
+  }
+
+  // Validate selected supplier.
+  if (_selectedSupplierId == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Please select a supplier.'),
+      ),
+    );
+    return;
+  }
+
+  final selectedSupplier = _suppliers.firstWhere(
+    (supplier) => supplier['id'] == _selectedSupplierId,
+    orElse: () => <String, dynamic>{},
+  );
+
+  if (selectedSupplier.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Selected supplier was not found.'),
+      ),
+    );
+    return;
+  }
+
+  // Validate amount paid.
+  final amountPaid =
+      double.tryParse(_amountPaidController.text.trim());
+
+  if (amountPaid == null ||
+      amountPaid < 0 ||
+      amountPaid > _grandTotal + 0.001) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Enter a valid amount paid.'),
+      ),
+    );
+    return;
+  }
+
+  if (!mounted) return;
+
+  setState(() {
+    _isSaving = true;
+  });
+
+  try {
+    await DatabaseHelper.instance.addPurchase(
+      purchaseDate: _purchaseDate,
+      supplierId: _selectedSupplierId!,
+      supplierName:
+          selectedSupplier['supplier_name'].toString(),
+      supplierInvoiceNo: _invoiceNoController.text,
+      subtotal: _subtotal,
+      cgst: _cgst,
+      sgst: _sgst,
+      grandTotal: _grandTotal,
+      amountPaid: amountPaid,
+      paymentMode: _paymentMode,
+      notes: _notesController.text,
+      items: _items,
+    );
+
+    await _loadProducts();
+    await _loadSuppliers();
+
+    if (!mounted) return;
 
     setState(() {
-      _isSaving = true;
-    });
-
-    try {
-      await DatabaseHelper.instance.addPurchase(
-        purchaseDate: _purchaseDate,
-        supplierName: _supplierController.text,
-        supplierInvoiceNo: _invoiceNoController.text,
-        subtotal: _subtotal,
-        cgst: _cgst,
-        sgst: _sgst,
-        grandTotal: _grandTotal,
-        paymentMode: _paymentMode,
-        notes: _notesController.text,
-        items: _items,
-      );
-
-      _supplierController.clear();
+      _selectedSupplierId = null;
+      _amountPaidController.text = '0';
       _invoiceNoController.clear();
       _notesController.clear();
 
+      _items.clear();
+      _purchaseDate = DateTime.now();
+      _paymentMode = 'Cash';
+    });
+
+    await _loadPurchases();
+
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Purchase saved successfully'),
+        backgroundColor: Colors.green,
+      ),
+    );
+  } catch (e) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Error saving purchase: $e'),
+      ),
+    );
+  } finally {
+    if (mounted) {
       setState(() {
-        _items.clear();
-        _purchaseDate = DateTime.now();
-        _paymentMode = 'Cash';
+        _isSaving = false;
       });
-
-      await _loadPurchases();
-
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Purchase saved successfully'),
-          backgroundColor: Colors.green,
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error saving purchase: $e')),
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isSaving = false;
-        });
-      }
     }
   }
+}
 
   Future<void> _deletePurchase(int id) async {
     final confirm = await showDialog<bool>(
@@ -298,11 +419,33 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
 
               const SizedBox(height: 12),
 
-              _field(
-                _supplierController,
-                'Supplier Name',
-                requiredField: true,
+                          DropdownButtonFormField<int>(
+              value: _selectedSupplierId,
+              decoration: const InputDecoration(
+                labelText: 'Select Supplier',
+                border: OutlineInputBorder(),
               ),
+              isExpanded: true,
+              items: _suppliers.map((supplier) {
+                return DropdownMenuItem<int>(
+                  value: supplier['id'] as int,
+                  child: Text(
+                    supplier['supplier_name'].toString(),
+                  ),
+                );
+              }).toList(),
+              validator: (value) {
+                if (value == null) {
+                  return 'Please select a supplier';
+                }
+                return null;
+              },
+              onChanged: (value) {
+                setState(() {
+                  _selectedSupplierId = value;
+                });
+              },
+            ),
 
               _field(
                 _invoiceNoController,
@@ -316,10 +459,42 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
 
-              _field(
-                _productController,
-                'Product / Material Name',
-              ),
+              
+DropdownButtonFormField<int>(
+  value: _selectedProductId,
+  decoration: const InputDecoration(
+    labelText: 'Select Product from Inventory',
+    border: OutlineInputBorder(),
+  ),
+  isExpanded: true,
+  items: _products.map((product) {
+    return DropdownMenuItem<int>(
+      value: product['id'] as int,
+      child: Text(
+        '${product['product_name']} (${product['unit']})',
+      ),
+    );
+  }).toList(),
+  onChanged: (productId) {
+    if (productId == null) return;
+
+    final product = _products.firstWhere(
+      (p) => p['id'] == productId,
+    );
+
+    setState(() {
+      _selectedProductId = productId;
+
+      _productController.text =
+          product['product_name']?.toString() ?? '';
+
+      _hsnController.text =
+          product['hsn']?.toString() ?? '';
+
+      _unit = product['unit']?.toString() ?? '';
+    });
+  },
+),
 
               _field(
                 _hsnController,
@@ -339,42 +514,16 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
                     ),
                   ),
                   const SizedBox(width: 8),
+                  
                   Expanded(
-                    child: DropdownButtonFormField<String>(
-                      value: _unit,
+                    child: InputDecorator(
                       decoration: const InputDecoration(
                         labelText: 'Unit',
                         border: OutlineInputBorder(),
                       ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'Kg',
-                          child: Text('Kg'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'Nos',
-                          child: Text('Nos'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'Meter',
-                          child: Text('Meter'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'Box',
-                          child: Text('Box'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'Other',
-                          child: Text('Other'),
-                        ),
-                      ],
-                      onChanged: (value) {
-                        if (value != null) {
-                          setState(() {
-                            _unit = value;
-                          });
-                        }
-                      },
+                      child: Text(
+                        _unit.isEmpty ? 'Select a product first' : _unit,
+                      ),
                     ),
                   ),
                 ],
@@ -481,6 +630,15 @@ class _PurchaseScreenState extends State<PurchaseScreen> {
                     });
                   }
                 },
+              ),
+
+                  _field(
+                _amountPaidController,
+                'Amount Paid Now',
+                requiredField: true,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
               ),
 
               const SizedBox(height: 12),
